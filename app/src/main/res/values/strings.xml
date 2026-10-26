@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Alih Suara</string>
+    <string name="notification_listener_label">Alih Suara — Pembaca Notifikasi</string>
+
+    <!-- Speech -->
+    <string name="speech_template">Notifikasi dari %1$s. Isinya: %2$s</string>
+    <string name="test_speech_body">Halo! Pembacaan notifikasi sudah siap. Aktifkan aplikasi yang ingin kamu dengarkan.</string>
+    <string name="voice_sample">Halo, ini contoh suara untuk Alih Suara. Notifikasi akan dibacakan dengan suara ini.</string>
+
+    <!-- Header / list -->
+    <string name="header_title">Alih Suara</string>
+    <plurals name="header_subtitle">
+        <item quantity="one">%1$d dari %2$d aplikasi dipantau</item>
+        <item quantity="other">%1$d dari %2$d aplikasi dipantau</item>
+    </plurals>
+    <string name="header_subtitle_empty">Belum ada aplikasi yang dipantau</string>
+    <string name="search_placeholder">Cari aplikasi…</string>
+    <string name="filter_all">Semua</string>
+    <string name="filter_enabled">Aktif</string>
+    <string name="filter_enabled_count">Aktif (%1$d)</string>
+    <string name="refresh">Muat ulang</string>
+    <string name="section_apps">Aplikasi terpasang</string>
+    <plurals name="section_apps_count">
+        <item quantity="one">%1$d aplikasi</item>
+        <item quantity="other">%1$d aplikasi</item>
+    </plurals>
+    <string name="loading_apps">Memuat daftar aplikasi…</string>
+    <string name="empty_search_title">Tidak ada hasil</string>
+    <string name="empty_search_description">Coba kata kunci lain atau ubah filter.</string>
+    <string name="empty_enabled_title">Belum ada aplikasi aktif</string>
+    <string name="empty_enabled_description">Aktifkan minimal satu aplikasi agar notifikasinya dibacakan.</string>
+    <string name="footer_note">Notifikasi dari Alih Suara sendiri, ringkasan grup, dan notifikasi berjalan (ongoing) sengaja tidak dibacakan.</string>
+    <string name="clear_search">Hapus pencarian</string>
+
+    <!-- Voice picker -->
+    <string name="voice_card_title">Suara pembaca</string>
+    <string name="voice_card_auto">Otomatis — suara Bahasa Indonesia terbaik</string>
+    <string name="voice_loading">Menyiapkan mesin suara…</string>
+    <string name="voice_pick">Atur suara</string>
+    <string name="voice_summary_online">%1$s · Online</string>
+    <string name="voice_card_tuning">Kecepatan %1$s · nada %2$s</string>
+    <string name="voice_sheet_title">Atur suara TTS</string>
+    <string name="voice_sheet_subtitle">Suara diambil dari mesin TTS perangkat. Ketuk salah satu suara, lalu atur kecepatan dan nadanya.</string>
+    <string name="voice_tuning_title">Kecepatan &amp; nada</string>
+    <string name="voice_rate_label">Kecepatan bicara</string>
+    <string name="voice_pitch_label">Nada suara</string>
+    <string name="voice_preview">Pratinjau</string>
+    <string name="voice_tuning_hint">Lepas geseran untuk mendengar contohnya. Pengaturan ini dipakai untuk semua notifikasi.</string>
+    <string name="voice_filter_indonesian">Indonesia</string>
+    <string name="voice_filter_all">Semua bahasa</string>
+    <string name="voice_auto_title">Otomatis</string>
+    <string name="voice_auto_subtitle">Pakai suara Indonesia terbaik yang terpasang</string>
+    <string name="voice_label_online">Online</string>
+    <string name="voice_label_not_installed">Belum terpasang</string>
+    <string name="voice_none_indonesian">Tidak ada suara Bahasa Indonesia yang terpasang di mesin TTS.</string>
+    <string name="voice_no_voices">Mesin TTS belum menyediakan daftar suara. Coba buka pengaturan TTS.</string>
+    <string name="voice_install_hint">Pasang data suara Bahasa Indonesia lewat pengaturan mesin TTS agar pengucapan lebih natural.</string>
+    <string name="voice_open_settings">Pengaturan TTS</string>
+    <string name="voice_done">Selesai</string>
+
+    <!-- Notification access -->
+    <string name="access_title_missing">Akses notifikasi belum aktif</string>
+    <string name="access_description_missing">Izinkan Alih Suara membaca notifikasi yang masuk agar bisa membacakannya dengan suara.</string>
+    <string name="access_title_granted">Akses notifikasi aktif</string>
+    <string name="access_description_granted">Alih Suara siap membacakan notifikasi dari aplikasi yang kamu pilih.</string>
+    <string name="access_action">Buka pengaturan</string>
+
+    <!-- POST_NOTIFICATIONS -->
+    <string name="post_notifications_title">Izinkan notifikasi aplikasi</string>
+    <string name="post_notifications_description">Di Android 13 ke atas, izin ini dipakai Alih Suara untuk menampilkan pemberitahuan statusnya sendiri.</string>
+    <string name="post_notifications_action">Izinkan</string>
+    <string name="post_notifications_blocked_title">Izin notifikasi ditolak</string>
+    <string name="post_notifications_blocked_description">Aktifkan izin notifikasi dari pengaturan aplikasi bila ingin Alih Suara menampilkan pemberitahuan status.</string>
+    <string name="open_app_settings">Buka pengaturan aplikasi</string>
+
+    <!-- Actions -->
+    <string name="test_speech">Uji suara</string>
+
+    <!-- Accessibility -->
+    <string name="toggle_app_description">Aktifkan pembacaan notifikasi %1$s</string>
+</resources>
