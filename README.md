@@ -142,9 +142,12 @@ Artefak siap pakai ada di `dist/`:
 
 | File | Kegunaan |
 | --- | --- |
-| `dist/Alih-Suara-1.0.1-diagnostik.apk` | versi terbaru (1.0.1 / versionCode 2): perbaikan baca-ulang notifikasi + layar laporan kesalahan saat aplikasi gagal dibuka |
+| `dist/Alih-Suara-1.0.2.apk` | versi terbaru (1.0.2 / versionCode 3): perbaikan baca-ulang notifikasi, perbaikan crash saat listener service dibuat, dan layar laporan kesalahan |
 | `dist/Alih-Suara-1.0.0.apk` | versi lama 1.0.0 (tanpa perbaikan di atas) |
 | `dist/Alih-Suara-1.0.0.aab` | unggah ke Google Play Console |
+
+`dist/Alih-Suara-1.0.1-diagnostik.apk` sengaja tidak dipakai lagi: versi itu masih
+mengandung crash service yang diperbaiki di 1.0.2.
 
 Sertifikat penandatangan (SHA-256):
 `41:86:21:61:DE:92:ED:1E:6A:01:F6:E6:CE:21:24:DF:37:92:DC:AA:3C:53:F4:7E:A7:99:63:A9:2A:12:8C:E6`
@@ -159,7 +162,7 @@ Dijalankan di mesin build ini (JDK 17, Android SDK 35, Gradle 8.9):
 | Perintah | Hasil |
 | --- | --- |
 | `./gradlew :app:assembleDebug` | ✅ `app-debug.apk` (11 MB) |
-| `./gradlew :app:testDebugUnitTest` | ✅ 37 test lulus (`SpokenNotificationLedgerTest`, `NotificationLedgerCodecTest`, `NotificationSpeechGateTest`, `SpeechTuningTest`, `VoiceSelectorTest`, `CrashReporterTest`, dan `MainActivityStartupTest` di API 26/30/31/33) |
+| `./gradlew :app:testDebugUnitTest` | ✅ 39 test lulus (`SpokenNotificationLedgerTest`, `NotificationLedgerCodecTest`, `NotificationSpeechGateTest`, `SpeechTuningTest`, `VoiceSelectorTest`, `CrashReporterTest`, `ListenerServiceConstructionTest`, dan `MainActivityStartupTest` di API 26/30/31/33) |
 | `./gradlew :app:lintDebug` | ✅ 0 error |
 | `./gradlew :app:assembleRelease` | ✅ R8 minify + signed, `app-release.apk` (1,8 MB) |
 | `./gradlew :app:bundleRelease` | ✅ signed AAB, `app-release.aab` (3,5 MB) |
@@ -199,3 +202,8 @@ boleh dibacakan, sedangkan notifikasi yang datang setelahnya tetap dibacakan.
   saat dibuka** berisi versi aplikasi, versi Android, perangkat, dan stack trace (`CrashReporter`),
   dengan tombol **Salin detail**. Laporan disimpan di `filesDir/last_crash.txt` dan dihapus
   setelah ditutup.
+- **Jangan sentuh `Context` di constructor/inisialisasi properti** `Service`, `BroadcastReceiver`,
+  atau `ContentProvider`. Sistem membuat objeknya lebih dulu lalu baru memasang base context,
+  sehingga `applicationContext` di sana melempar `NullPointerException` (persis penyebab crash
+  Galaxy S10 / Android 12 yang diperbaiki di 1.0.2). Gunakan `by lazy` atau inisialisasi di
+  `onCreate()`; `ListenerServiceConstructionTest` menjaga aturan ini.

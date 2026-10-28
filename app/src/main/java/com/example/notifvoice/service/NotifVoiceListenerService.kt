@@ -64,10 +64,15 @@ class NotifVoiceListenerService : NotificationListenerService() {
      * The capacity is deliberately larger than [MAX_TRACKED_NOTIFICATIONS]: owners who never
      * clear their shade must not have old entries evicted while the notification is still up.
      */
-    private val spokenLedger = SpokenNotificationLedger(
-        store = SharedPreferencesNotificationLedgerStore(this),
-        maxEntries = MAX_LEDGER_ENTRIES,
-    )
+    private val spokenLedger: SpokenNotificationLedger by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        // Built lazily on purpose: the system instantiates a Service with `newInstance()` and
+        // only attaches its base Context afterwards, so calling `applicationContext` from a
+        // property initializer would crash with a NullPointerException before `onCreate` runs.
+        SpokenNotificationLedger(
+            store = SharedPreferencesNotificationLedgerStore(applicationContext),
+            maxEntries = MAX_LEDGER_ENTRIES,
+        )
+    }
 
     override fun onCreate() {
         super.onCreate()
