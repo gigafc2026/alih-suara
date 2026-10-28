@@ -2,6 +2,7 @@ package com.example.notifvoice
 
 import android.app.Application
 import com.example.notifvoice.di.AppContainer
+import com.example.notifvoice.util.CrashReporter
 
 /**
  * Application entry point. Owns the manual dependency-injection container so that
@@ -15,6 +16,9 @@ class NotifVoiceApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Installed first so a crash anywhere below is written to disk and shown on the next
+        // launch instead of disappearing with the process.
+        CrashReporter.install(this)
         container = AppContainer(this)
     }
 }

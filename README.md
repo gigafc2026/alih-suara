@@ -41,13 +41,17 @@ app/src/main/
 │   │   ├── repository/
 │   │   │   ├── AppFilterRepository.kt  # set enable/disable + Flow package aktif
 │   │   │   └── InstalledAppsRepository.kt
-│   │   └── settings/VoicePreferences.kt # DataStore: voice, kecepatan, nada TTS
+│   │   └── settings/
+│   │       ├── VoicePreferences.kt     # DataStore: voice, kecepatan, nada TTS
+│   │       └── SharedPreferencesNotificationLedgerStore.kt # penyimpanan ledger notifikasi
 │   ├── service/NotifVoiceListenerService.kt
 │   ├── speech/
 │   │   ├── SpeechAnnouncer.kt          # engine TTS, pemilihan voice, kecepatan/nada, antrean
 │   │   ├── TtsVoiceOption.kt           # model voice + VoiceSelector (unit-tested)
 │   │   ├── SpeechTuning.kt            # batas & format kecepatan/nada (unit-tested)
-│   │   └── NotificationSpeechGate.kt   # dedupe 4 detik + LRU 50 entri (unit-tested)
+│   │   ├── NotificationSpeechGate.kt   # dedupe 4 detik + LRU 50 entri (unit-tested)
+│   │   ├── SpokenNotificationLedger.kt # notifikasi yang sudah dibacakan, tahan restart (unit-tested)
+│   │   └── NotificationLedgerCodec.kt  # format simpan ledger (unit-tested)
 │   ├── ui/
 │   │   ├── main/                       # MainScreen, MainRoute, MainViewModel, MainUiState
 │   │   ├── components/                 # AppRow, AppIcon, kartu izin, VoiceCard, VoicePickerSheet
@@ -61,10 +65,22 @@ app/src/main/
 1. `onNotificationPosted()` dipanggil sistem.
 2. Notifikasi disaring: abaikan notifikasi aplikasi sendiri, *group summary*,
    notifikasi *ongoing* (progress/media), dan notifikasi tanpa isi teks.
-3. Dedupe: konten yang sama untuk notifikasi yang sama tidak dibacakan dua kali dalam 4 detik.
-4. Package dicek terhadap set aplikasi aktif di Room (di-cache, dibaca ulang lewat Flow).
-5. `SpeechAnnouncer.announce()` mengucapkan judul + isi dengan voice yang aktif, dengan
+3. Dedupe dua lapis:
+   - `NotificationSpeechGate` menahan konten identik yang datang beruntun dalam 4 detik;
+   - `SpokenNotificationLedger` mencatat `key` notifikasi + sidik teksnya ke SharedPreferences,
+     jadi notifikasi yang sudah dibacakan **tidak dibacakan ulang** meski service di-restart
+     sistem (rebind, proses dimatikan, HP reboot, izin akses notifikasi dimatikan-nyalakan).
+     Isi yang berubah (mis. chat dapat pesan baru) tetap dianggap baru dan dibacakan.
+4. Saat listener terhubung, semua notifikasi yang masih ada di shade ditandai “sudah dibaca”
+   tanpa suara — jadi antrean lama yang belum ditutup pemilik tidak dibacakan beramai-ramai.
+5. Package dicek terhadap set aplikasi aktif di Room (di-cache, dibaca ulang lewat Flow).
+6. `SpeechAnnouncer.announce()` mengucapkan judul + isi dengan voice yang aktif, dengan
    antrean agar tidak tumpang tindih.
+
+Catatan: entri ledger dihapus ketika pemilik **menutup atau membuka** notifikasi itu
+(`REASON_CANCEL`, `REASON_CANCEL_ALL`, `REASON_CLICK`). Jadi pengingat berulang dengan teks
+sama tetap dibacakan lagi pada kemunculan berikutnya, sedangkan notifikasi yang masih
+terbengkalai di shade tidak diulang.
 
 Judul diambil dari `EXTRA_TITLE`/`EXTRA_TITLE_BIG`; isi dari `EXTRA_BIG_TEXT`,
 `EXTRA_TEXT`, `EXTRA_SUMMARY_TEXT`, lalu `EXTRA_TEXT_LINES`. Teks panjang dipotong ±280 karakter.
@@ -126,7 +142,8 @@ Artefak siap pakai ada di `dist/`:
 
 | File | Kegunaan |
 | --- | --- |
-| `dist/Alih-Suara-1.0.0.apk` | instal langsung ke perangkat (sideload) |
+| `dist/Alih-Suara-1.0.1-diagnostik.apk` | versi terbaru (1.0.1 / versionCode 2): perbaikan baca-ulang notifikasi + layar laporan kesalahan saat aplikasi gagal dibuka |
+| `dist/Alih-Suara-1.0.0.apk` | versi lama 1.0.0 (tanpa perbaikan di atas) |
 | `dist/Alih-Suara-1.0.0.aab` | unggah ke Google Play Console |
 
 Sertifikat penandatangan (SHA-256):
@@ -142,7 +159,7 @@ Dijalankan di mesin build ini (JDK 17, Android SDK 35, Gradle 8.9):
 | Perintah | Hasil |
 | --- | --- |
 | `./gradlew :app:assembleDebug` | ✅ `app-debug.apk` (11 MB) |
-| `./gradlew :app:testDebugUnitTest` | ✅ 12 test lulus (`NotificationSpeechGateTest`, `VoiceSelectorTest`, `SpeechTuningTest`) |
+| `./gradlew :app:testDebugUnitTest` | ✅ 37 test lulus (`SpokenNotificationLedgerTest`, `NotificationLedgerCodecTest`, `NotificationSpeechGateTest`, `SpeechTuningTest`, `VoiceSelectorTest`, `CrashReporterTest`, dan `MainActivityStartupTest` di API 26/30/31/33) |
 | `./gradlew :app:lintDebug` | ✅ 0 error |
 | `./gradlew :app:assembleRelease` | ✅ R8 minify + signed, `app-release.apk` (1,8 MB) |
 | `./gradlew :app:bundleRelease` | ✅ signed AAB, `app-release.aab` (3,5 MB) |
@@ -161,6 +178,11 @@ Diperiksa pada APK rilis: tidak `debuggable`, label `Alih Suara`, ikon adaptif `
 alur izin, dan tampilan Compose) karena tidak ada perangkat/emulator di lingkungan build ini.
 Langkah uji manual ada di bagian *Menjalankan* di atas.
 
+Cara cepat memeriksa perbaikan *tidak membaca ulang*: kirim beberapa notifikasi, biarkan
+tetap di shade, lalu matikan-nyalakan izin akses notifikasi Alih Suara (atau `adb shell am
+force-stop com.example.notifvoice`). Setelah service tersambung lagi, notifikasi lama tidak
+boleh dibacakan, sedangkan notifikasi yang datang setelahnya tetap dibacakan.
+
 ## Catatan
 
 - Daftar voice berasal dari mesin TTS yang aktif (biasanya *Google Speech Services*).
@@ -173,3 +195,7 @@ Langkah uji manual ada di bagian *Menjalankan* di atas.
 - Label & ikon aplikasi dibaca lewat `PackageManager` dengan deklarasi `<queries>` untuk
   intent `MAIN/LAUNCHER`, sehingga tidak perlu izin `QUERY_ALL_PACKAGES` yang restriktif.
 - Ganti `applicationId`/`namespace` bila ingin memakai nama paket sendiri.
+- Kalau aplikasi berhenti saat dibuka, peluncuran berikutnya menampilkan layar **Aplikasi berhenti
+  saat dibuka** berisi versi aplikasi, versi Android, perangkat, dan stack trace (`CrashReporter`),
+  dengan tombol **Salin detail**. Laporan disimpan di `filesDir/last_crash.txt` dan dihapus
+  setelah ditutup.

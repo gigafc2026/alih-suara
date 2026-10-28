@@ -77,6 +77,12 @@
     <!-- Actions -->
     <string name="test_speech">Uji suara</string>
 
+    <!-- Crash report -->
+    <string name="crash_title">Aplikasi berhenti saat dibuka</string>
+    <string name="crash_description">Ini detail teknis dari kesalahan terakhir. Salin atau kirim tangkapan layar ini agar penyebabnya bisa diperbaiki.</string>
+    <string name="crash_copy">Salin detail</string>
+    <string name="crash_dismiss">Tutup dan coba lagi</string>
+
     <!-- Accessibility -->
     <string name="toggle_app_description">Aktifkan pembacaan notifikasi %1$s</string>
 </resources>

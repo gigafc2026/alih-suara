@@ -8,8 +8,11 @@ import android.service.notification.StatusBarNotification
 import android.util.Log
 import com.example.notifvoice.NotifVoiceApp
 import com.example.notifvoice.data.repository.AppFilterRepository
+import com.example.notifvoice.data.settings.SharedPreferencesNotificationLedgerStore
 import com.example.notifvoice.speech.NotificationSpeechGate
 import com.example.notifvoice.speech.SpeechAnnouncer
+import com.example.notifvoice.speech.SpokenNotificationLedger
+import com.example.notifvoice.speech.notificationContentSignature
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,10 +27,15 @@ import kotlinx.coroutines.launch
  *
  * Flow of one notification:
  *  1. Drop noise (own app, group summaries, ongoing/progress notifications, empty bodies).
- *  2. Keep a small "recently spoken" map so updates to the same notification are not
- *     read twice within a few seconds, while genuinely new messages are still spoken.
+ *  2. Skip notifications that were already read: the system re-delivers every notification
+ *     still in the shade after a service restart, and re-posting the same text must not be
+ *     spoken a second time. [spokenLedger] remembers this across restarts; a short-lived
+ *     [speechGate] additionally absorbs bursts of identical content.
  *  3. Look the package up in the Room-backed enabled set.
  *  4. Hand title + body to [SpeechAnnouncer].
+ *
+ * Notifications that already sit in the shade when the listener connects are marked as read
+ * without being spoken; only what arrives afterwards is announced.
  */
 class NotifVoiceListenerService : NotificationListenerService() {
 
@@ -51,6 +59,16 @@ class NotifVoiceListenerService : NotificationListenerService() {
         clockMillis = { SystemClock.elapsedRealtime() },
     )
 
+    /**
+     * Survives service restarts, so notifications still in the shade are not read again.
+     * The capacity is deliberately larger than [MAX_TRACKED_NOTIFICATIONS]: owners who never
+     * clear their shade must not have old entries evicted while the notification is still up.
+     */
+    private val spokenLedger = SpokenNotificationLedger(
+        store = SharedPreferencesNotificationLedgerStore(this),
+        maxEntries = MAX_LEDGER_ENTRIES,
+    )
+
     override fun onCreate() {
         super.onCreate()
         val container = (application as NotifVoiceApp).container
@@ -72,6 +90,7 @@ class NotifVoiceListenerService : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         Log.i(TAG, "Notification listener connected")
+        baselineActiveNotifications()
     }
 
     override fun onListenerDisconnected() {
@@ -91,8 +110,11 @@ class NotifVoiceListenerService : NotificationListenerService() {
         val title = extractTitle(extras)
         val body = extractBody(extras) ?: return // nothing readable in this notification
 
-        val fingerprint = "${statusBarNotification.key}|${title.hashCode()}|${body.hashCode()}"
-        if (!speechGate.shouldSpeak(fingerprint)) return
+        val key = statusBarNotification.key
+        val signature = notificationContentSignature(title, body)
+        if (!speechGate.shouldSpeak("$key|$signature")) return
+        // Already read (possibly before a restart): the owner has seen this text already.
+        if (!spokenLedger.shouldSpeak(key, signature)) return
 
         serviceScope.launch {
             val enabled = enabledPackages
@@ -105,6 +127,45 @@ class NotifVoiceListenerService : NotificationListenerService() {
                 appLabel = appLabelFor(statusBarNotification.packageName),
             )
         }
+    }
+
+    override fun onNotificationRemoved(
+        sbn: StatusBarNotification?,
+        rankingMap: RankingMap?,
+        reason: Int,
+    ) {
+        super.onNotificationRemoved(sbn, rankingMap, reason)
+
+        val key = sbn?.key ?: return
+        if (reason == REASON_CANCEL || reason == REASON_CANCEL_ALL || reason == REASON_CLICK) {
+            // The owner dismissed or opened it, so a later notification with the same text
+            // (a recurring reminder, for example) counts as new and is read again.
+            spokenLedger.forget(key)
+        }
+    }
+
+    /**
+     * Marks everything currently in the shade as already read, without speaking.
+     *
+     * The listener receives every posted notification right after connecting, including the
+     * ones the owner has been looking at for hours and simply has not dismissed. Reading that
+     * backlog out loud is exactly the "reads the same notification again" behaviour we avoid.
+     */
+    private fun baselineActiveNotifications() {
+        val active = runCatching { activeNotifications }.getOrNull() ?: return
+        var marked = 0
+
+        for (statusBarNotification in active) {
+            val extras = statusBarNotification.notification?.extras ?: continue
+            val body = extractBody(extras) ?: continue
+            spokenLedger.markAsSeen(
+                key = statusBarNotification.key,
+                signature = notificationContentSignature(extractTitle(extras), body),
+            )
+            marked++
+        }
+
+        Log.i(TAG, "Baseline: $marked of ${active.size} active notification(s) marked as read")
     }
 
     private fun extractTitle(extras: Bundle): String? =
@@ -153,5 +214,6 @@ class NotifVoiceListenerService : NotificationListenerService() {
         const val TAG = "AlihSuaraService"
         const val DEDUPE_WINDOW_MS = 4_000L
         const val MAX_TRACKED_NOTIFICATIONS = 50
+        const val MAX_LEDGER_ENTRIES = 200
     }
 }
