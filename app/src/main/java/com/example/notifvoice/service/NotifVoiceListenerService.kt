@@ -1,6 +1,7 @@
 package com.example.notifvoice.service
 
 import android.app.Notification
+import android.content.ComponentName
 import android.os.Bundle
 import android.os.SystemClock
 import android.service.notification.NotificationListenerService
@@ -9,10 +10,14 @@ import android.util.Log
 import com.example.notifvoice.NotifVoiceApp
 import com.example.notifvoice.data.repository.AppFilterRepository
 import com.example.notifvoice.data.settings.SharedPreferencesNotificationLedgerStore
+import com.example.notifvoice.diagnostics.DiagnosticCode
+import com.example.notifvoice.diagnostics.DiagnosticsStore
+import com.example.notifvoice.notification.DispatchDecision
+import com.example.notifvoice.notification.NotificationCandidate
+import com.example.notifvoice.notification.NotificationDispatchPolicy
 import com.example.notifvoice.speech.NotificationSpeechGate
 import com.example.notifvoice.speech.SpeechAnnouncer
 import com.example.notifvoice.speech.SpokenNotificationLedger
-import com.example.notifvoice.speech.notificationContentSignature
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,13 +31,15 @@ import kotlinx.coroutines.launch
  * Reads every incoming notification posted by the system.
  *
  * Flow of one notification:
- *  1. Drop noise (own app, group summaries, ongoing/progress notifications, empty bodies).
- *  2. Skip notifications that were already read: the system re-delivers every notification
- *     still in the shade after a service restart, and re-posting the same text must not be
- *     spoken a second time. [spokenLedger] remembers this across restarts; a short-lived
- *     [speechGate] additionally absorbs bursts of identical content.
- *  3. Look the package up in the Room-backed enabled set.
- *  4. Hand title + body to [SpeechAnnouncer].
+ *  1. Build a [NotificationCandidate] on the binder thread (cheap, no I/O).
+ *  2. Ask [NotificationDispatchPolicy] what to do. The policy drops noise, checks whether the
+ *     package is enabled, and only then applies the duplicate guards - so a notification from
+ *     an app the owner has not enabled never marks itself as "already read".
+ *  3. Hand title + body to [SpeechAnnouncer]. If the engine cannot take it, the "already
+ *     spoken" mark is undone so the notification can still be read later.
+ *
+ * Every decision is written to [DiagnosticsStore], so "nothing happened" becomes a readable
+ * log instead of silence.
  *
  * Notifications that already sit in the shade when the listener connects are marked as read
  * without being spoken; only what arrives afterwards is announced.
@@ -43,6 +50,8 @@ class NotifVoiceListenerService : NotificationListenerService() {
 
     private lateinit var appFilterRepository: AppFilterRepository
     private lateinit var speechAnnouncer: SpeechAnnouncer
+    private lateinit var diagnostics: DiagnosticsStore
+    private lateinit var dispatchPolicy: NotificationDispatchPolicy
 
     /**
      * Cached copy of the enabled package names. `null` means "not loaded yet"; the first
@@ -79,15 +88,29 @@ class NotifVoiceListenerService : NotificationListenerService() {
         val container = (application as NotifVoiceApp).container
         appFilterRepository = container.appFilterRepository
         speechAnnouncer = container.speechAnnouncer
+        diagnostics = container.diagnostics
+        dispatchPolicy = NotificationDispatchPolicy(speechGate, spokenLedger)
+
+        diagnostics.info(DiagnosticCode.LISTENER_STARTED, "Layanan pembaca notifikasi mulai berjalan")
 
         serviceScope.launch {
-            appFilterRepository.enabledPackages.collect { packages ->
-                enabledPackages = packages
+            runCatching {
+                appFilterRepository.enabledPackages.collect { packages ->
+                    enabledPackages = packages
+                }
+            }.onFailure { error ->
+                diagnostics.error(
+                    DiagnosticCode.INTERNAL_ERROR,
+                    "Daftar aplikasi aktif gagal dipantau: ${error.javaClass.simpleName}",
+                )
             }
         }
     }
 
     override fun onDestroy() {
+        if (::diagnostics.isInitialized) {
+            diagnostics.listenerDisconnected()
+        }
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -95,42 +118,44 @@ class NotifVoiceListenerService : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         Log.i(TAG, "Notification listener connected")
-        baselineActiveNotifications()
+        diagnostics.listenerConnected()
+        serviceScope.launch { baselineActiveNotifications() }
     }
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
         Log.w(TAG, "Notification listener disconnected")
+        diagnostics.listenerDisconnected()
+
+        // Several OEM builds never rebind the listener on their own, which leaves the app
+        // completely silent. Asking the system to retry is the documented remedy.
+        runCatching {
+            requestRebind(ComponentName(this, NotifVoiceListenerService::class.java))
+            diagnostics.info(DiagnosticCode.LISTENER_REBIND, "Meminta sistem menyambungkan ulang layanan")
+        }.onFailure { error ->
+            diagnostics.warning(
+                DiagnosticCode.LISTENER_REBIND,
+                "Permintaan sambung ulang gagal: ${error.javaClass.simpleName}",
+            )
+        }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val statusBarNotification = sbn ?: return
-        val notification = statusBarNotification.notification ?: return
-
-        if (statusBarNotification.packageName == packageName) return // our own notifications
-        if (notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
-        if (statusBarNotification.isOngoing) return // progress bars, media players, calls
-
-        val extras = notification.extras ?: return
-        val title = extractTitle(extras)
-        val body = extractBody(extras) ?: return // nothing readable in this notification
-
-        val key = statusBarNotification.key
-        val signature = notificationContentSignature(title, body)
-        if (!speechGate.shouldSpeak("$key|$signature")) return
-        // Already read (possibly before a restart): the owner has seen this text already.
-        if (!spokenLedger.shouldSpeak(key, signature)) return
+        val candidate = buildCandidate(statusBarNotification) ?: return
 
         serviceScope.launch {
-            val enabled = enabledPackages
-                ?: appFilterRepository.enabledPackages.first().also { enabledPackages = it }
-            if (statusBarNotification.packageName !in enabled) return@launch
+            diagnostics.notificationReceived(candidate.packageName)
+            val enabled = enabledPackagesOrAwait()
 
-            speechAnnouncer.announce(
-                title = title,
-                message = body,
-                appLabel = appLabelFor(statusBarNotification.packageName),
-            )
+            when (val decision = dispatchPolicy.decide(candidate, enabled)) {
+                is DispatchDecision.Skip -> diagnostics.notificationSkipped(
+                    reason = decision.reason,
+                    packageName = candidate.packageName,
+                )
+
+                is DispatchDecision.Speak -> announce(candidate, decision)
+            }
         }
     }
 
@@ -145,32 +170,113 @@ class NotifVoiceListenerService : NotificationListenerService() {
         if (reason == REASON_CANCEL || reason == REASON_CANCEL_ALL || reason == REASON_CLICK) {
             // The owner dismissed or opened it, so a later notification with the same text
             // (a recurring reminder, for example) counts as new and is read again.
-            spokenLedger.forget(key)
+            if (::dispatchPolicy.isInitialized) dispatchPolicy.forget(key)
+        }
+    }
+
+    private fun announce(candidate: NotificationCandidate, speech: DispatchDecision.Speak) {
+        val appLabel = appLabelFor(candidate.packageName)
+        val accepted = speechAnnouncer.announce(
+            title = speech.title,
+            message = speech.body,
+            appLabel = appLabel,
+        )
+
+        if (accepted) {
+            diagnostics.notificationSpoken(appLabel = appLabel, packageName = candidate.packageName)
+        } else {
+            // Keeping it marked as spoken would silence this notification forever.
+            dispatchPolicy.forget(candidate.key)
+            diagnostics.warning(
+                DiagnosticCode.TTS_NOT_READY,
+                "Notifikasi dari $appLabel tidak bisa dibacakan karena mesin suara belum siap",
+            )
         }
     }
 
     /**
-     * Marks everything currently in the shade as already read, without speaking.
+     * Marks the notifications already sitting in the shade as read, without speaking them.
      *
-     * The listener receives every posted notification right after connecting, including the
-     * ones the owner has been looking at for hours and simply has not dismissed. Reading that
-     * backlog out loud is exactly the "reads the same notification again" behaviour we avoid.
+     * Only the backlog is baselined: anything posted within [BASELINE_GRACE_MS] of the
+     * connection may not have been read yet, so it is left alone and announced normally.
+     * Notifications from packages the owner never enabled are skipped as well, which keeps the
+     * persistent ledger free of entries for apps that will never be spoken.
      */
-    private fun baselineActiveNotifications() {
+    private suspend fun baselineActiveNotifications() {
+        val connectedAt = System.currentTimeMillis()
+        val enabled = enabledPackagesOrAwait()
         val active = runCatching { activeNotifications }.getOrNull() ?: return
-        var marked = 0
 
+        var marked = 0
         for (statusBarNotification in active) {
-            val extras = statusBarNotification.notification?.extras ?: continue
-            val body = extractBody(extras) ?: continue
-            spokenLedger.markAsSeen(
+            if (statusBarNotification.packageName !in enabled) continue
+            if (statusBarNotification.postTime >= connectedAt - BASELINE_GRACE_MS) continue
+
+            val extras = statusBarNotification.notification
+                ?.let { notification -> runCatching { notification.extras }.getOrNull() }
+                ?: continue
+            val body = runCatching { extractBody(extras) }.getOrNull() ?: continue
+            val title = runCatching { extractTitle(extras) }.getOrNull()
+
+            dispatchPolicy.markAsSeen(
                 key = statusBarNotification.key,
-                signature = notificationContentSignature(extractTitle(extras), body),
+                title = title,
+                body = body,
             )
             marked++
         }
 
-        Log.i(TAG, "Baseline: $marked of ${active.size} active notification(s) marked as read")
+        diagnostics.info(
+            DiagnosticCode.LISTENER_CONNECTED,
+            "Baseline: $marked dari ${active.size} notifikasi ditandai sudah dibaca",
+        )
+    }
+
+    private suspend fun enabledPackagesOrAwait(): Set<String> {
+        enabledPackages?.let { return it }
+
+        return runCatching { appFilterRepository.enabledPackages.first() }
+            .onSuccess { packages -> enabledPackages = packages }
+            .getOrElse { error ->
+                diagnostics.error(
+                    DiagnosticCode.INTERNAL_ERROR,
+                    "Daftar aplikasi aktif tidak bisa dibaca: ${error.javaClass.simpleName}",
+                )
+                emptySet()
+            }
+    }
+
+    /**
+     * Reads the notification defensively: `notification.extras` unmarshals another app's
+     * Parcelables and can throw `BadParcelableException`, which used to crash the whole app.
+     */
+    private fun buildCandidate(statusBarNotification: StatusBarNotification): NotificationCandidate? {
+        val notification = statusBarNotification.notification ?: return null
+        val extras: Bundle = runCatching { notification.extras }.getOrNull() ?: run {
+            diagnostics.error(
+                DiagnosticCode.NOTIFICATION_UNREADABLE,
+                "Isi notifikasi ${statusBarNotification.packageName} tidak bisa dibaca",
+            )
+            return null
+        }
+
+        return runCatching {
+            NotificationCandidate(
+                packageName = statusBarNotification.packageName,
+                key = statusBarNotification.key,
+                title = extractTitle(extras),
+                body = extractBody(extras),
+                isOwnApp = statusBarNotification.packageName == packageName,
+                isGroupSummary = notification.flags and Notification.FLAG_GROUP_SUMMARY != 0,
+                isOngoing = statusBarNotification.isOngoing,
+            )
+        }.getOrElse { error ->
+            diagnostics.error(
+                DiagnosticCode.NOTIFICATION_UNREADABLE,
+                "Gagal membaca notifikasi ${statusBarNotification.packageName}: ${error.javaClass.simpleName}",
+            )
+            null
+        }
     }
 
     private fun extractTitle(extras: Bundle): String? =
@@ -220,5 +326,8 @@ class NotifVoiceListenerService : NotificationListenerService() {
         const val DEDUPE_WINDOW_MS = 4_000L
         const val MAX_TRACKED_NOTIFICATIONS = 50
         const val MAX_LEDGER_ENTRIES = 200
+
+        /** Notifications this close to the connection may still be unread. */
+        const val BASELINE_GRACE_MS = 1_500L
     }
 }

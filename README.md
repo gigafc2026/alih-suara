@@ -23,6 +23,11 @@ nama kelas tidak berubah.
   `Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS`, plus alur `POST_NOTIFICATIONS`
   untuk Android 13+ (termasuk fallback ke pengaturan aplikasi bila ditolak permanen).
 - **Uji suara** langsung dari beranda untuk memastikan mesin TTS berbunyi.
+- **Deteksi masalah & log aktivitas**: kartu di beranda memeriksa akses notifikasi, sambungan
+  layanan, mesin TTS, aplikasi yang dipantau, dan optimasi baterai. Setiap masalah yang
+  ditemukan punya tombol yang langsung membuka pengaturan yang relevan, dan log aktivitas
+  mencatat tiap notifikasi (dibacakan atau dilewati beserta alasannya) serta bisa disalin
+  sebagai laporan.
 - **Branding Alih Suara**: logo dari artwork `alihsuara.png` dipakai sebagai ikon adaptif
   launcher (plus PNG legacy) dan sebagai logo di header aplikasi.
 
@@ -45,6 +50,8 @@ app/src/main/
 │   │       ├── VoicePreferences.kt     # DataStore: voice, kecepatan, nada TTS
 │   │       └── SharedPreferencesNotificationLedgerStore.kt # penyimpanan ledger notifikasi
 │   ├── service/NotifVoiceListenerService.kt
+│   ├── notification/NotificationDispatchPolicy.kt # urutan filter + dedupe (unit-tested)
+│   ├── diagnostics/                    # detektor masalah, log aktivitas, laporan teks
 │   ├── speech/
 │   │   ├── SpeechAnnouncer.kt          # engine TTS, pemilihan voice, kecepatan/nada, antrean
 │   │   ├── TtsVoiceOption.kt           # model voice + VoiceSelector (unit-tested)
@@ -74,6 +81,8 @@ app/src/main/
 4. Saat listener terhubung, semua notifikasi yang masih ada di shade ditandai “sudah dibaca”
    tanpa suara — jadi antrean lama yang belum ditutup pemilik tidak dibacakan beramai-ramai.
 5. Package dicek terhadap set aplikasi aktif di Room (di-cache, dibaca ulang lewat Flow).
+   Pengecekan ini terjadi **sebelum** dedupe, jadi notifikasi dari aplikasi yang belum
+   diaktifkan tidak pernah ditandai "sudah dibaca".
 6. `SpeechAnnouncer.announce()` mengucapkan judul + isi dengan voice yang aktif, dengan
    antrean agar tidak tumpang tindih.
 
@@ -84,6 +93,54 @@ terbengkalai di shade tidak diulang.
 
 Judul diambil dari `EXTRA_TITLE`/`EXTRA_TITLE_BIG`; isi dari `EXTRA_BIG_TEXT`,
 `EXTRA_TEXT`, `EXTRA_SUMMARY_TEXT`, lalu `EXTRA_TEXT_LINES`. Teks panjang dipotong ±280 karakter.
+
+## Deteksi masalah (1.0.3)
+
+Kalau sebuah notifikasi tidak dibacakan, penyebabnya sekarang bisa dilihat langsung di
+aplikasi, bukan ditebak.
+
+- **Kartu "Deteksi masalah"** di beranda menampilkan tiga syarat utama (akses notifikasi,
+  layanan terhubung, mesin suara siap), jumlah notifikasi masuk/dibacakan/dilewati, dan daftar
+  masalah yang terdeteksi: izin belum diberikan, izin ada tetapi layanan tidak tersambung,
+  belum ada aplikasi yang dipantau, mesin TTS gagal/ belum siap, voice belum terpasang, atau
+  optimasi baterai yang mematikan proses background. Tiap masalah membawa tombol aksi ke
+  pengaturan yang sesuai, dan tombol **Uji sekarang** menjalankan uji suara sekaligus
+  mencatat hasilnya.
+- **Log aktivitas** (juga bisa disalin sebagai laporan) mencatat tiap kejadian dengan kode
+  tetap: layanan dibuat/tersambung/terputus, notifikasi masuk, notifikasi dibacakan, alasan
+  sebuah notifikasi dilewati (`APP_NOT_ENABLED`, `DUPLICATE_BURST`, `ALREADY_SPOKEN`,
+  `ONGOING`, `EMPTY_CONTENT`, `GROUP_SUMMARY`, `OWN_APP`), serta kegagalan mesin suara.
+  Log disimpan di SharedPreferences sehingga tetap terbaca setelah proses dimatikan, tetapi
+  **isi pesan tidak disimpan** - hanya nama paket, label aplikasi dan alasannya.
+- Deteksi dilakukan oleh `DiagnosticsChecker` (murni, unit-tested) dan ditampilkan oleh
+  `DiagnosticsCard` / `DiagnosticsSheet`. Tersambung atau tidaknya layanan dilaporkan oleh
+  `NotifVoiceListenerService` sendiri, jadi service yang mati terlihat sebagai masalah, bukan
+  sebagai diam.
+
+## Bug yang diperbaiki di 1.0.3
+
+1. **Notifikasi tidak dibacakan setelah aplikasi diaktifkan.** Urutan filter dulu membalik:
+   dedupe dijalankan lebih dulu, sehingga notifikasi dari aplikasi yang belum aktif tetap
+   dicatat ke ledger "sudah dibaca" (padahal tidak pernah dibacakan). Setelah aplikasi
+   diaktifkan, notifikasi dengan key dan teks yang sama dibungkam selamanya. Sekarang
+   `NotificationDispatchPolicy` mengecek daftar aplikasi aktif paling awal.
+2. **Pengumuman hilang saat mesin TTS gagal disiapkan.** Kegagalan `TextToSpeech` hanya
+   dicatat ke logcat, antrean dikosongkan, dan aplikasi tetap bisu sampai prosesnya mati.
+   Sekarang mesin diinisialisasi ulang otomatis (hingga 3 percobaan), antrean dipertahankan,
+   dan kegagalannya muncul di kartu deteksi masalah.
+3. **Notifikasi yang gagal dibacakan tetap dianggap sudah dibaca.** `announce()` sekarang
+   mengembalikan hasil; bila mesin suara belum siap, tanda "sudah dibaca" dibatalkan sehingga
+   notifikasi berikutnya tetap dibacakan.
+4. **Crash saat membaca notifikasi aplikasi lain.** `notification.extras` bisa melempar
+   `BadParcelableException` (Parcelable milik aplikasi lain). Semua pembacaan extras kini
+   dibungkus dan dicatat sebagai `NOTIFICATION_UNREADABLE`.
+5. **Notifikasi baru bisa termakan baseline.** Saat listener tersambung, seluruh isi shade
+   ditandai "sudah dibaca". Notifikasi yang masuk berdekatan dengan waktu koneksi ikut
+   tertelan. Sekarang hanya notifikasi yang lebih tua dari 1,5 detik sebelum koneksi yang
+   di-baseline, dan hanya untuk aplikasi yang memang dipantau.
+6. **Layanan tidak pernah meminta sambung ulang.** `onListenerDisconnected()` kini memanggil
+   `requestRebind()` sehingga layanan mencoba tersambung lagi pada OEM yang tidak melakukannya
+   sendiri.
 
 ## Suara TTS
 
@@ -171,6 +228,11 @@ Dijalankan di mesin build ini (JDK 17, Android SDK 35, Gradle 8.9):
 
 Toolchain portabel untuk build di mesin ini ada di `.tools/` (git-ignored):
 `source .tools/env.sh && ./gradlew :app:assembleDebug`.
+
+> **1.0.3 belum dibangun di lingkungan ini.** Perubahan 1.0.3 (deteksi masalah + perbaikan
+> pipeline) ditulis tanpa JDK/Android SDK di mesin ini, jadi jalankan ulang
+> `./gradlew :app:testDebugUnitTest` dan `./gradlew :app:assembleRelease` sebelum rilis, lalu
+> perbarui `dist/`. Artefak di `dist/` masih versi 1.0.2.
 
 Diperiksa pada APK rilis: tidak `debuggable`, label `Alih Suara`, ikon adaptif `mipmap-anydpi-v26/ic_launcher.xml`
 (+ PNG legacy mdpi–xxxhdpi), `minSdkVersion=26`, `targetSdkVersion=35`, service

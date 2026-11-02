@@ -16,6 +16,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.notifvoice.diagnostics.DiagnosticAction
+import com.example.notifvoice.diagnostics.DiagnosticIssue
+import com.example.notifvoice.diagnostics.DiagnosticsChecker
+import com.example.notifvoice.diagnostics.DiagnosticsInput
+import com.example.notifvoice.util.BatteryOptimizations
 import com.example.notifvoice.util.NotificationPermissions
 import com.example.notifvoice.util.TtsSettings
 
@@ -26,6 +31,7 @@ fun MainRoute(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
+    val diagnostics by viewModel.diagnosticsState.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     var hasNotificationAccess by remember {
@@ -35,6 +41,9 @@ fun MainRoute(
         mutableStateOf(NotificationPermissions.hasPostNotificationPermission(context))
     }
     var postNotificationsBlocked by rememberSaveable { mutableStateOf(false) }
+    var ignoresBatteryOptimizations by remember {
+        mutableStateOf(BatteryOptimizations.isIgnoringOptimizations(context))
+    }
 
     val postNotificationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -50,12 +59,37 @@ fun MainRoute(
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasNotificationAccess = NotificationPermissions.hasNotificationAccess(context)
                 hasPostNotifications = NotificationPermissions.hasPostNotificationPermission(context)
+                ignoresBatteryOptimizations = BatteryOptimizations.isIgnoringOptimizations(context)
                 viewModel.refresh()
                 viewModel.refreshVoiceList()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val issues: List<DiagnosticIssue> = remember(
+        hasNotificationAccess,
+        ignoresBatteryOptimizations,
+        state.enabledCount,
+        voiceState,
+        diagnostics,
+    ) {
+        DiagnosticsChecker.check(
+            DiagnosticsInput(
+                hasNotificationAccess = hasNotificationAccess,
+                listenerConnected = diagnostics.listenerConnected,
+                enabledAppCount = state.enabledCount,
+                ttsReady = voiceState.isReady,
+                ttsError = diagnostics.ttsError,
+                hasVoices = voiceState.voices.isNotEmpty(),
+                hasIndonesianVoice = voiceState.hasIndonesianVoice,
+                receivedCount = diagnostics.receivedCount,
+                spokenCount = diagnostics.spokenCount,
+                lastSkipReason = diagnostics.lastSkipReason,
+                batteryOptimizationIgnored = ignoresBatteryOptimizations,
+            ),
+        )
     }
 
     MainScreen(
@@ -65,6 +99,8 @@ fun MainRoute(
         showPostNotificationBanner = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !hasPostNotifications,
         postNotificationsBlocked = postNotificationsBlocked,
+        diagnostics = diagnostics,
+        diagnosticIssues = issues,
         onOpenNotificationAccessSettings = {
             NotificationPermissions.openNotificationAccessSettings(context)
         },
@@ -76,6 +112,23 @@ fun MainRoute(
         onOpenAppSettings = {
             NotificationPermissions.openAppNotificationSettings(context)
         },
+        onRunDiagnosticsTest = viewModel::onRunDiagnosticsTest,
+        onDiagnosticAction = { action ->
+            when (action) {
+                DiagnosticAction.OPEN_NOTIFICATION_ACCESS ->
+                    NotificationPermissions.openNotificationAccessSettings(context)
+
+                DiagnosticAction.OPEN_TTS_SETTINGS -> TtsSettings.open(context)
+
+                DiagnosticAction.OPEN_APP_SETTINGS ->
+                    NotificationPermissions.openAppNotificationSettings(context)
+
+                DiagnosticAction.OPEN_BATTERY_SETTINGS -> BatteryOptimizations.openSettings(context)
+
+                DiagnosticAction.NONE -> Unit
+            }
+        },
+        onClearDiagnostics = viewModel::onClearDiagnostics,
         onQueryChange = viewModel::onQueryChange,
         onOnlyEnabledChange = viewModel::onOnlyEnabledChange,
         onToggleApp = viewModel::onToggleApp,

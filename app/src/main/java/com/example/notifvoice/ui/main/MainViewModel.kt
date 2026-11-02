@@ -8,6 +8,9 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.notifvoice.data.model.InstalledApp
 import com.example.notifvoice.data.repository.AppFilterRepository
 import com.example.notifvoice.data.repository.InstalledAppsRepository
+import com.example.notifvoice.diagnostics.DiagnosticCode
+import com.example.notifvoice.diagnostics.DiagnosticsSnapshot
+import com.example.notifvoice.diagnostics.DiagnosticsStore
 import com.example.notifvoice.speech.SpeechAnnouncer
 import com.example.notifvoice.speech.SpeechState
 import kotlinx.coroutines.Job
@@ -23,11 +26,13 @@ import kotlinx.coroutines.launch
  *
  * It merges three sources: the installed apps (PackageManager), the enabled package
  * set (Room, via [AppFilterRepository]) and the UI filters (search query + "active only").
+ * It also exposes the diagnostics log so the home screen can explain a silent notification.
  */
 class MainViewModel(
     private val installedAppsRepository: InstalledAppsRepository,
     private val appFilterRepository: AppFilterRepository,
     private val speechAnnouncer: SpeechAnnouncer,
+    private val diagnostics: DiagnosticsStore,
 ) : ViewModel() {
 
     private val installedApps = MutableStateFlow<List<InstalledApp>>(emptyList())
@@ -42,6 +47,9 @@ class MainViewModel(
 
     /** Engine readiness, available voices and the currently applied voice. */
     val voiceState: StateFlow<SpeechState> = speechAnnouncer.state
+
+    /** Detected problems and the recent pipeline log. */
+    val diagnosticsState: StateFlow<DiagnosticsSnapshot> = diagnostics.state
 
     val uiState: StateFlow<MainUiState> = combine(
         installedApps,
@@ -130,6 +138,31 @@ class MainViewModel(
         speechAnnouncer.refreshVoices()
     }
 
+    /**
+     * Runs the "does the whole chain still work?" test from the diagnostics card: the speech
+     * engine is asked to say something, and the result is written to the log.
+     */
+    fun onRunDiagnosticsTest() {
+        val ready = speechAnnouncer.state.value.isReady
+        val accepted = speechAnnouncer.speakSample()
+
+        if (accepted && ready) {
+            diagnostics.info(
+                DiagnosticCode.CHECK_PASSED,
+                "Uji suara dijalankan, mesin suara siap",
+            )
+        } else {
+            diagnostics.error(
+                DiagnosticCode.CHECK_FAILED,
+                "Uji suara gagal: mesin suara belum siap",
+            )
+        }
+    }
+
+    fun onClearDiagnostics() {
+        diagnostics.clearHistory()
+    }
+
     fun onToggleApp(packageName: String, enabled: Boolean) {
         val label = installedApps.value.firstOrNull { it.packageName == packageName }?.label
             ?: packageName
@@ -149,12 +182,14 @@ class MainViewModel(
             installedAppsRepository: InstalledAppsRepository,
             appFilterRepository: AppFilterRepository,
             speechAnnouncer: SpeechAnnouncer,
+            diagnostics: DiagnosticsStore,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 MainViewModel(
                     installedAppsRepository = installedAppsRepository,
                     appFilterRepository = appFilterRepository,
                     speechAnnouncer = speechAnnouncer,
+                    diagnostics = diagnostics,
                 )
             }
         }

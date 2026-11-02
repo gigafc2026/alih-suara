@@ -54,9 +54,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.notifvoice.R
+import com.example.notifvoice.diagnostics.DiagnosticAction
+import com.example.notifvoice.diagnostics.DiagnosticIssue
+import com.example.notifvoice.diagnostics.DiagnosticsSnapshot
 import com.example.notifvoice.speech.SpeechState
 import com.example.notifvoice.speech.TtsVoiceOption
 import com.example.notifvoice.ui.components.AppRow
+import com.example.notifvoice.ui.components.DiagnosticsCard
+import com.example.notifvoice.ui.components.DiagnosticsSheet
 import com.example.notifvoice.ui.components.NotificationAccessCard
 import com.example.notifvoice.ui.components.PostNotificationCard
 import com.example.notifvoice.ui.components.VoiceCard
@@ -71,9 +76,14 @@ fun MainScreen(
     hasNotificationAccess: Boolean,
     showPostNotificationBanner: Boolean,
     postNotificationsBlocked: Boolean,
+    diagnostics: DiagnosticsSnapshot,
+    diagnosticIssues: List<DiagnosticIssue>,
     onOpenNotificationAccessSettings: () -> Unit,
     onRequestPostNotifications: () -> Unit,
     onOpenAppSettings: () -> Unit,
+    onRunDiagnosticsTest: () -> Unit,
+    onDiagnosticAction: (DiagnosticAction) -> Unit,
+    onClearDiagnostics: () -> Unit,
     onQueryChange: (String) -> Unit,
     onOnlyEnabledChange: (Boolean) -> Unit,
     onToggleApp: (String, Boolean) -> Unit,
@@ -87,6 +97,7 @@ fun MainScreen(
     modifier: Modifier = Modifier,
 ) {
     var showVoicePicker by rememberSaveable { mutableStateOf(false) }
+    var showDiagnosticsLog by rememberSaveable { mutableStateOf(false) }
 
     if (showVoicePicker) {
         VoicePickerSheet(
@@ -97,6 +108,14 @@ fun MainScreen(
             onSpeechPitchChange = onSpeechPitchChange,
             onPreviewSpeech = onPreviewSpeech,
             onOpenTtsSettings = onOpenTtsSettings,
+        )
+    }
+
+    if (showDiagnosticsLog) {
+        DiagnosticsSheet(
+            snapshot = diagnostics,
+            onDismiss = { showDiagnosticsLog = false },
+            onClear = onClearDiagnostics,
         )
     }
 
@@ -165,6 +184,17 @@ fun MainScreen(
                 NotificationAccessCard(
                     hasAccess = hasNotificationAccess,
                     onOpenSettings = onOpenNotificationAccessSettings,
+                )
+            }
+
+            item(key = "diagnostics") {
+                DiagnosticsCard(
+                    hasNotificationAccess = hasNotificationAccess,
+                    snapshot = diagnostics,
+                    issues = diagnosticIssues,
+                    onAction = onDiagnosticAction,
+                    onRunTest = onRunDiagnosticsTest,
+                    onOpenLog = { showDiagnosticsLog = true },
                 )
             }
 
@@ -438,9 +468,14 @@ private fun MainScreenPreview() {
             hasNotificationAccess = false,
             showPostNotificationBanner = true,
             postNotificationsBlocked = false,
+            diagnostics = DiagnosticsSnapshot(),
+            diagnosticIssues = emptyList(),
             onOpenNotificationAccessSettings = {},
             onRequestPostNotifications = {},
             onOpenAppSettings = {},
+            onRunDiagnosticsTest = {},
+            onDiagnosticAction = {},
+            onClearDiagnostics = {},
             onQueryChange = {},
             onOnlyEnabledChange = {},
             onToggleApp = { _, _ -> },

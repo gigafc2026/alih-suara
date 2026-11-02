@@ -10,11 +10,15 @@ import android.speech.tts.Voice
 import android.util.Log
 import com.example.notifvoice.R
 import com.example.notifvoice.data.settings.VoicePreferences
+import com.example.notifvoice.diagnostics.DiagnosticCode
+import com.example.notifvoice.diagnostics.DiagnosticsStore
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,10 +35,15 @@ import kotlinx.coroutines.launch
  *    through [VoicePreferences] and applied again after every engine restart.
  *  - Queues short announcements and speaks them one after another (never overlaps).
  *  - Requests transient audio focus so music/podcasts duck while a notification is read.
+ *  - **Retries a failed engine initialisation.** Before, a single failed start (common right
+ *    after boot or while the TTS engine updates itself) left the app permanently silent until
+ *    the process died, with nothing on screen to explain it.
+ *  - Reports every failure to [DiagnosticsStore] so the UI can show what is wrong.
  */
 class SpeechAnnouncer(
     context: Context,
     private val voicePreferences: VoicePreferences,
+    private val diagnostics: DiagnosticsStore,
 ) {
 
     private val appContext: Context = context.applicationContext
@@ -52,6 +61,8 @@ class SpeechAnnouncer(
     private var appliedVoiceName: String? = null
     private var speechRate: Float = SpeechTuning.DEFAULT_RATE
     private var speechPitch: Float = SpeechTuning.DEFAULT_PITCH
+    private var initAttempts = 0
+    private var retryJob: Job? = null
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -71,23 +82,31 @@ class SpeechAnnouncer(
             .build()
     }
 
-    init {
-        engine = TextToSpeech(appContext) { status -> handleEngineInitialized(status) }.also { tts ->
-            tts.setOnUtteranceProgressListener(
-                object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) = Unit
+    private val progressListener = object : UtteranceProgressListener() {
+        override fun onStart(utteranceId: String?) = Unit
 
-                    override fun onDone(utteranceId: String?) = handleUtteranceFinished()
+        override fun onDone(utteranceId: String?) = handleUtteranceFinished()
 
-                    override fun onError(utteranceId: String?) = handleUtteranceFinished()
-
-                    override fun onError(utteranceId: String?, errorCode: Int) {
-                        Log.w(TAG, "Speech failed (code=$errorCode, id=$utteranceId)")
-                        handleUtteranceFinished()
-                    }
-                },
+        override fun onError(utteranceId: String?) {
+            diagnostics.warning(
+                DiagnosticCode.TTS_UTTERANCE_ERROR,
+                "Pembacaan gagal tanpa kode kesalahan",
             )
+            handleUtteranceFinished()
         }
+
+        override fun onError(utteranceId: String?, errorCode: Int) {
+            Log.w(TAG, "Speech failed (code=$errorCode, id=$utteranceId)")
+            diagnostics.warning(
+                DiagnosticCode.TTS_UTTERANCE_ERROR,
+                "Pembacaan gagal (kode=$errorCode)",
+            )
+            handleUtteranceFinished()
+        }
+    }
+
+    init {
+        initEngine()
 
         scope.launch {
             voicePreferences.selectedVoiceName.collect { name ->
@@ -110,14 +129,17 @@ class SpeechAnnouncer(
 
     /**
      * Speaks a notification in the format: "Notifikasi dari <judul>, isinya: <isi pesan>".
+     *
+     * @return false when the announcement could not be handed to the engine at all, so the
+     *   caller does not mark the notification as read.
      */
-    fun announce(title: String?, message: String?, appLabel: String? = null) {
-        val body = message?.normalizeForSpeech()?.takeIf { it.isNotEmpty() } ?: return
+    fun announce(title: String?, message: String?, appLabel: String? = null): Boolean {
+        val body = message?.normalizeForSpeech()?.takeIf { it.isNotEmpty() } ?: return false
         val speaker = title?.normalizeForSpeech()?.takeIf { it.isNotEmpty() }
             ?: appLabel?.normalizeForSpeech()?.takeIf { it.isNotEmpty() }
             ?: appContext.getString(R.string.app_name)
 
-        speak(appContext.getString(R.string.speech_template, speaker, body))
+        return speak(appContext.getString(R.string.speech_template, speaker, body))
     }
 
     /** Selects a voice by engine name, or `null` for the automatic Indonesian default. */
@@ -151,22 +173,45 @@ class SpeechAnnouncer(
     }
 
     /** Repeats the sample sentence so the current voice, rate and pitch can be compared. */
-    fun speakSample() {
-        speak(appContext.getString(R.string.voice_sample))
-    }
+    fun speakSample(): Boolean = speak(appContext.getString(R.string.voice_sample))
 
-    fun speak(text: String) {
+    /**
+     * Queues [text] for speaking.
+     *
+     * @return true when the utterance was accepted (spoken now or queued until the engine is
+     *   ready), false when there is no usable engine.
+     */
+    fun speak(text: String): Boolean {
         val normalized = text.trim()
-        if (normalized.isEmpty()) return
+        if (normalized.isEmpty()) return false
 
-        synchronized(lock) {
+        val hasEngine = synchronized(lock) { engine != null }
+        if (!hasEngine) {
+            diagnostics.warning(
+                DiagnosticCode.TTS_NOT_READY,
+                "Mesin suara belum siap, pengumuman tidak bisa dibacakan",
+            )
+            return false
+        }
+
+        val queuedUntilReady = synchronized(lock) {
             while (pendingUtterances.size >= MAX_QUEUED_UTTERANCES) {
                 pendingUtterances.removeFirst()
             }
             pendingUtterances.addLast(normalized)
-            if (!isReady) return
+            !isReady
         }
+
+        if (queuedUntilReady) {
+            diagnostics.warning(
+                DiagnosticCode.TTS_NOT_READY,
+                "Mesin suara masih disiapkan, pengumuman ditunda",
+            )
+            return true
+        }
+
         speakNextIfIdle()
+        return true
     }
 
     fun stop() {
@@ -189,33 +234,6 @@ class SpeechAnnouncer(
         engine?.shutdown()
         engine = null
         abandonAudioFocus()
-    }
-
-    private fun handleEngineInitialized(status: Int) {
-        if (status != TextToSpeech.SUCCESS) {
-            Log.e(TAG, "Text-to-Speech initialization failed (status=$status)")
-            synchronized(lock) { pendingUtterances.clear() }
-            _state.value = _state.value.copy(isReady = false)
-            return
-        }
-
-        val tts = engine ?: return
-        configureBase(tts)
-        applySelection(tts, savedVoiceName)
-
-        synchronized(lock) { isReady = true }
-        publishState(tts)
-        speakNextIfIdle()
-    }
-
-    private fun handleSavedVoiceChanged(name: String?) {
-        val changed = savedVoiceName != name
-        savedVoiceName = name
-        if (!changed || !isEngineReady()) return
-
-        val tts = engine ?: return
-        applySelection(tts, name)
-        publishState(tts)
     }
 
     /**
@@ -243,6 +261,95 @@ class SpeechAnnouncer(
             }
             publishState(tts)
         }
+    }
+
+    private fun initEngine() {
+        synchronized(lock) {
+            if (engine != null) return
+        }
+
+        initAttempts++
+        val tts = TextToSpeech(appContext) { status -> handleEngineInitialized(status) }
+        tts.setOnUtteranceProgressListener(progressListener)
+
+        synchronized(lock) {
+            engine = tts
+            isReady = false
+        }
+    }
+
+    private fun handleEngineInitialized(status: Int) {
+        if (status != TextToSpeech.SUCCESS) {
+            Log.e(TAG, "Text-to-Speech initialization failed (status=$status)")
+            releaseEngine()
+            diagnostics.ttsFailed("Mesin suara gagal disiapkan (kode=$status)")
+            scheduleEngineRetry()
+            return
+        }
+
+        val tts = synchronized(lock) { engine }
+        if (tts == null) {
+            // The callback arrived before the engine reference was stored; try again shortly.
+            scheduleEngineRetry()
+            return
+        }
+
+        configureBase(tts)
+        applySelection(tts, savedVoiceName)
+
+        initAttempts = 0
+        synchronized(lock) { isReady = true }
+        publishState(tts)
+        diagnostics.ttsReady(
+            "Mesin suara siap (${_state.value.appliedVoice?.name ?: "suara otomatis"})",
+        )
+        speakNextIfIdle()
+    }
+
+    private fun releaseEngine() {
+        val tts = synchronized(lock) {
+            val current = engine
+            engine = null
+            isReady = false
+            current
+        }
+        runCatching { tts?.shutdown() }
+    }
+
+    /**
+     * A notification must not vanish because the engine was momentarily unavailable: retry
+     * with a growing delay and only give up after [MAX_INIT_ATTEMPTS].
+     */
+    private fun scheduleEngineRetry() {
+        if (initAttempts > MAX_INIT_ATTEMPTS) {
+            synchronized(lock) { pendingUtterances.clear() }
+            diagnostics.error(
+                DiagnosticCode.TTS_INIT_FAILED,
+                "Mesin suara tidak bisa disiapkan. Buka Pengaturan TTS untuk memeriksa mesin suara.",
+            )
+            return
+        }
+
+        val delayMillis = INIT_RETRY_DELAY_MS * initAttempts
+        retryJob?.cancel()
+        retryJob = scope.launch {
+            delay(delayMillis)
+            diagnostics.warning(
+                DiagnosticCode.TTS_RETRY,
+                "Mencoba menyiapkan mesin suara lagi (percobaan ${initAttempts + 1})",
+            )
+            initEngine()
+        }
+    }
+
+    private fun handleSavedVoiceChanged(name: String?) {
+        val changed = savedVoiceName != name
+        savedVoiceName = name
+        if (!changed || !isEngineReady()) return
+
+        val tts = engine ?: return
+        applySelection(tts, name)
+        publishState(tts)
     }
 
     /** Applies [voiceName] when it exists, otherwise falls back to the Indonesian default. */
@@ -381,6 +488,10 @@ class SpeechAnnouncer(
 
         if (result != TextToSpeech.SUCCESS) {
             Log.w(TAG, "speak() was rejected: $result")
+            diagnostics.warning(
+                DiagnosticCode.TTS_SPEAK_REJECTED,
+                "Mesin suara menolak permintaan bicara (kode=$result)",
+            )
             synchronized(lock) { isSpeaking = false }
             abandonAudioFocus()
         }
@@ -440,6 +551,8 @@ class SpeechAnnouncer(
         const val UTTERANCE_ID = "alihsuara-utterance"
         const val MAX_QUEUED_UTTERANCES = 5
         const val MAX_SPOKEN_CHARS = 280
+        const val MAX_INIT_ATTEMPTS = 3
+        const val INIT_RETRY_DELAY_MS = 1_000L
         val WHITESPACE_REGEX = Regex("\\s+")
     }
 }

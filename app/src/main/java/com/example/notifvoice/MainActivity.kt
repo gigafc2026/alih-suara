@@ -44,6 +44,7 @@ class MainActivity : ComponentActivity() {
                         installedAppsRepository = container.installedAppsRepository,
                         appFilterRepository = container.appFilterRepository,
                         speechAnnouncer = container.speechAnnouncer,
+                        diagnostics = container.diagnostics,
                     ),
                 )
 

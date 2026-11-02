@@ -4,15 +4,17 @@ import android.content.Context
 import com.example.notifvoice.data.local.NotifVoiceDatabase
 import com.example.notifvoice.data.repository.AppFilterRepository
 import com.example.notifvoice.data.repository.InstalledAppsRepository
+import com.example.notifvoice.data.settings.SharedPreferencesDiagnosticsPersistence
 import com.example.notifvoice.data.settings.VoicePreferences
+import com.example.notifvoice.diagnostics.DiagnosticsStore
 import com.example.notifvoice.speech.SpeechAnnouncer
 
 /**
  * Very small manual dependency-injection container.
  *
  * Everything is lazily created and process-scoped, which is exactly what we need:
- * the notification listener service and the UI must observe the same Room database
- * and speak through the same TTS engine.
+ * the notification listener service and the UI must observe the same Room database,
+ * speak through the same TTS engine and share the same diagnostics log.
  */
 class AppContainer(context: Context) {
 
@@ -37,7 +39,12 @@ class AppContainer(context: Context) {
         VoicePreferences(appContext)
     }
 
+    /** Shared error detector: written by the service and the TTS engine, read by the UI. */
+    val diagnostics: DiagnosticsStore by lazy {
+        DiagnosticsStore(SharedPreferencesDiagnosticsPersistence(appContext))
+    }
+
     val speechAnnouncer: SpeechAnnouncer by lazy {
-        SpeechAnnouncer(appContext, voicePreferences)
+        SpeechAnnouncer(appContext, voicePreferences, diagnostics)
     }
 }

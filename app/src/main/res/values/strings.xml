@@ -83,6 +83,47 @@
     <string name="crash_copy">Salin detail</string>
     <string name="crash_dismiss">Tutup dan coba lagi</string>
 
+    <!-- Diagnostics -->
+    <string name="diagnostics_title">Deteksi masalah</string>
+    <string name="diagnostics_status_ok">Semua siap — notifikasi akan dibacakan</string>
+    <string name="diagnostics_status_warning">Ada yang perlu diperiksa</string>
+    <string name="diagnostics_status_error">Ada masalah yang menghalangi pembacaan</string>
+    <string name="diagnostics_access_on">Akses notifikasi aktif</string>
+    <string name="diagnostics_access_off">Akses notifikasi belum aktif</string>
+    <string name="diagnostics_listener_on">Layanan terhubung ke sistem</string>
+    <string name="diagnostics_listener_off">Layanan belum terhubung</string>
+    <string name="diagnostics_tts_on">Mesin suara siap</string>
+    <string name="diagnostics_tts_off">Mesin suara belum siap</string>
+    <string name="diagnostics_counters">%1$d masuk · %2$d dibacakan · %3$d dilewati</string>
+    <string name="diagnostics_run_test">Uji sekarang</string>
+    <string name="diagnostics_open_log">Log aktivitas</string>
+    <string name="diagnostics_sheet_title">Log &amp; deteksi masalah</string>
+    <string name="diagnostics_sheet_subtitle">Catatan terakhir dari layanan pembaca notifikasi, terbaru di atas. Isi pesan tidak disimpan.</string>
+    <string name="diagnostics_copy">Salin laporan</string>
+    <string name="diagnostics_copied">Laporan disalin</string>
+    <string name="diagnostics_clear">Hapus log</string>
+    <string name="diagnostics_empty_log">Belum ada aktivitas. Coba kirim notifikasi dari aplikasi yang dipantau.</string>
+
+    <string name="issue_no_access_title">Akses notifikasi belum diberikan</string>
+    <string name="issue_no_access_detail">Tanpa izin ini Alih Suara tidak bisa melihat notifikasi yang masuk.</string>
+    <string name="issue_listener_title">Layanan belum tersambung</string>
+    <string name="issue_listener_detail">Izin sudah ada, tetapi sistem belum menyambungkan layanan. Matikan lalu nyalakan lagi akses notifikasi untuk Alih Suara.</string>
+    <string name="issue_no_apps_title">Belum ada aplikasi yang dipantau</string>
+    <string name="issue_no_apps_detail">Aktifkan minimal satu aplikasi di daftar bawah agar notifikasinya dibacakan.</string>
+    <string name="issue_tts_failed_title">Mesin suara gagal disiapkan</string>
+    <string name="issue_tts_failed_detail">%1$s. Periksa mesin TTS di pengaturan suara.</string>
+    <string name="issue_tts_not_ready_title">Mesin suara belum siap</string>
+    <string name="issue_tts_not_ready_detail">Alih Suara masih menyiapkan mesin TTS. Bila tidak berubah, buka pengaturan TTS.</string>
+    <string name="issue_no_voice_title">Belum ada suara terpasang</string>
+    <string name="issue_no_voice_detail">Mesin TTS belum menyediakan voice. Pasang data suara lewat pengaturan TTS.</string>
+    <string name="issue_no_indonesian_voice_title">Suara Bahasa Indonesia belum terpasang</string>
+    <string name="issue_no_indonesian_voice_detail">Notifikasi tetap dibacakan dengan bahasa sistem. Pasang voice Indonesia agar terdengar natural.</string>
+    <string name="issue_nothing_spoken_title">Notifikasi masuk tetapi belum ada yang dibacakan</string>
+    <string name="issue_nothing_spoken_detail">Buka log aktivitas: penyebabnya bisa aplikasi yang belum diaktifkan, notifikasi yang dianggap duplikat, atau mesin suara yang belum siap.</string>
+    <string name="issue_battery_title">Optimasi baterai bisa mematikan layanan</string>
+    <string name="issue_battery_detail">Beberapa produsen menghentikan proses background. Kecualikan Alih Suara dari optimasi baterai.</string>
+    <string name="issue_battery_action">Atur baterai</string>
+
     <!-- Accessibility -->
     <string name="toggle_app_description">Aktifkan pembacaan notifikasi %1$s</string>
 </resources>
