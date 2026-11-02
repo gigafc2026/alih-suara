@@ -199,7 +199,8 @@ Artefak siap pakai ada di `dist/`:
 
 | File | Kegunaan |
 | --- | --- |
-| `dist/Alih-Suara-1.0.2.apk` | versi terbaru (1.0.2 / versionCode 3): perbaikan baca-ulang notifikasi, perbaikan crash saat listener service dibuat, dan layar laporan kesalahan |
+| `dist/Alih-Suara-1.0.3.apk` | versi terbaru (1.0.3 / versionCode 4): notifikasi dari aplikasi yang dipantau kini benar-benar dibacakan, plus deteksi masalah di beranda |
+| `dist/Alih-Suara-1.0.2.apk` | versi lama 1.0.2 (versionCode 3); tanda tangannya berbeda, lihat catatan tanda tangan di bawah |
 | `dist/Alih-Suara-1.0.0.apk` | versi lama 1.0.0 (tanpa perbaikan di atas) |
 | `dist/Alih-Suara-1.0.0.aab` | unggah ke Google Play Console |
 
@@ -207,7 +208,12 @@ Artefak siap pakai ada di `dist/`:
 mengandung crash service yang diperbaiki di 1.0.2.
 
 Sertifikat penandatangan (SHA-256):
-`41:86:21:61:DE:92:ED:1E:6A:01:F6:E6:CE:21:24:DF:37:92:DC:AA:3C:53:F4:7E:A7:99:63:A9:2A:12:8C:E6`
+`A2:40:B8:52:0B:51:59:09:25:40:47:83:3D:84:73:FE:BF:AF:F0:DE:4E:7D:E6:84:26:B1:6D:58:CF:C3:7A:3E`
+
+**Catatan 1.0.3:** keystore 1.0.2 tidak lagi tersedia, jadi 1.0.3 ditandatangani dengan
+keystore baru. Akibatnya APK 1.0.3 **tidak bisa menimpa** instalasi 1.0.2 — pengguna harus
+uninstall 1.0.2 lebih dulu. Mulai 1.0.3, `keystore/alihsuara-release.jks` dan
+`keystore.properties` yang sekarang wajib disimpan untuk semua rilis berikutnya.
 
 Untuk rilis berikutnya, naikkan `versionCode` dan `versionName` di
 [app/build.gradle.kts](app/build.gradle.kts) sebelum build ulang.
@@ -229,10 +235,17 @@ Dijalankan di mesin build ini (JDK 17, Android SDK 35, Gradle 8.9):
 Toolchain portabel untuk build di mesin ini ada di `.tools/` (git-ignored):
 `source .tools/env.sh && ./gradlew :app:assembleDebug`.
 
-> **1.0.3 belum dibangun di lingkungan ini.** Perubahan 1.0.3 (deteksi masalah + perbaikan
-> pipeline) ditulis tanpa JDK/Android SDK di mesin ini, jadi jalankan ulang
-> `./gradlew :app:testDebugUnitTest` dan `./gradlew :app:assembleRelease` sebelum rilis, lalu
-> perbarui `dist/`. Artefak di `dist/` masih versi 1.0.2.
+### Build 1.0.3 (2 November 2026)
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| `./gradlew :app:testDebugUnitTest` | ✅ 70 tes lulus, 0 gagal (11 kelas, termasuk `NotificationDispatchPolicyTest`, `DiagnosticsCheckerTest`, `DiagnosticsStoreTest`) |
+| `./gradlew :app:assembleRelease` | ✅ BUILD SUCCESSFUL, `app-release.apk` bertanda tangan (1,8 MB) |
+| `apksigner verify` | ✅ APK Signature Scheme v2, 1 signer `CN=Alih Suara` |
+| `aapt2 dump badging` | ✅ `com.example.notifvoice`, versionCode 4, versionName 1.0.3, minSdk 26, targetSdk 35 |
+
+APK: `app/build/outputs/apk/release/app-release.apk`, salinannya `dist/Alih-Suara-1.0.3.apk`,
+SHA-256 `503ddb577eab93d91dbe9eb09a735f012c97f22730f9b25baccac1c0ac2dc9a5`.
 
 Diperiksa pada APK rilis: tidak `debuggable`, label `Alih Suara`, ikon adaptif `mipmap-anydpi-v26/ic_launcher.xml`
 (+ PNG legacy mdpi–xxxhdpi), `minSdkVersion=26`, `targetSdkVersion=35`, service
